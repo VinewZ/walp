@@ -1,0 +1,14 @@
+# Built binaries
+/walp
+/out/
+
+# Test coverage
+*.coverprofile
+coverage.out
+
+# Editor/OS noise
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
