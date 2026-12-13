@@ -174,6 +174,28 @@ func buildGlyphMasks() map[rune][]uint8 {
 	return masks
 }
 
+// asciiColorTolerance is the per-channel color difference at or
+// below which a cell counts as unchanged for diffing. Source noise
+// and compression jitter then do not trigger repaints; comparison
+// is against the last *painted* grid, so slow drift still crosses
+// the threshold eventually and repaints rather than accumulating
+// staleness.
+const asciiColorTolerance = 8
+
+// cellsEqual reports whether two cells paint (nearly) identically:
+// same glyph and FG/BG within asciiColorTolerance per channel.
+func cellsEqual(a, b ASCIICell) bool {
+	if a.Rune != b.Rune {
+		return false
+	}
+	near := func(x, y uint8) bool {
+		d := int(x) - int(y)
+		return d >= -asciiColorTolerance && d <= asciiColorTolerance
+	}
+	return near(a.FG.R, b.FG.R) && near(a.FG.G, b.FG.G) && near(a.FG.B, b.FG.B) &&
+		near(a.BG.R, b.BG.R) && near(a.BG.G, b.BG.G) && near(a.BG.B, b.BG.B)
+}
+
 // PaintASCII draws grid into dst (BGRA, given stride) covering the
 // whole dstW×dstH area. Cell backgrounds fill their rect exactly;
 // glyphs are nearest-neighbor scaled from their 7×13 masks into
@@ -185,54 +207,97 @@ func PaintASCII(dst []byte, stride, dstW, dstH int, grid *ASCIIGrid) {
 		for cx := 0; cx < grid.Cols; cx++ {
 			x0 := cx * dstW / grid.Cols
 			x1 := (cx + 1) * dstW / grid.Cols
-			cell := grid.Cells[cy*grid.Cols+cx]
-			mask := glyphMasks[cell.Rune]
-			fgB, fgG, fgR := uint32(cell.FG.B), uint32(cell.FG.G), uint32(cell.FG.R)
-			bgB, bgG, bgR := cell.BG.B, cell.BG.G, cell.BG.R
-			// Pre-map destination x offsets to glyph x slots once
-			// per cell; dividing per pixel dominated paint cost.
-			var xmap [512]uint8
-			cellW := x1 - x0
+			paintASCIICell(dst, stride, x0, x1, y0, y1, grid.Cells[cy*grid.Cols+cx])
+		}
+	}
+}
+
+// PaintASCIIChanged paints grid into dst (which must already hold
+// prev — the grid last painted into this buffer) repainting only
+// cells that differ from prev beyond asciiColorTolerance. It
+// returns the damaged pixel rectangles (horizontally merged cell
+// runs) for wl_surface.damage_buffer; an empty result means the
+// buffer content is already correct. A nil or dimension-mismatched
+// prev falls back to a full paint and a single full-surface rect.
+func PaintASCIIChanged(dst []byte, stride, dstW, dstH int, grid, prev *ASCIIGrid) []image.Rectangle {
+	if prev == nil || prev.Cols != grid.Cols || prev.Rows != grid.Rows {
+		PaintASCII(dst, stride, dstW, dstH, grid)
+		return []image.Rectangle{image.Rect(0, 0, dstW, dstH)}
+	}
+	var rects []image.Rectangle
+	for cy := 0; cy < grid.Rows; cy++ {
+		y0 := cy * dstH / grid.Rows
+		y1 := (cy + 1) * dstH / grid.Rows
+		runStart := -1
+		for cx := 0; cx <= grid.Cols; cx++ {
+			changed := cx < grid.Cols &&
+				!cellsEqual(grid.Cells[cy*grid.Cols+cx], prev.Cells[cy*grid.Cols+cx])
+			switch {
+			case changed && runStart < 0:
+				runStart = cx
+			case !changed && runStart >= 0:
+				x0 := runStart * dstW / grid.Cols
+				x1 := cx * dstW / grid.Cols
+				for c := runStart; c < cx; c++ {
+					paintASCIICell(dst, stride,
+						c*dstW/grid.Cols, (c+1)*dstW/grid.Cols, y0, y1,
+						grid.Cells[cy*grid.Cols+c])
+				}
+				rects = append(rects, image.Rect(x0, y0, x1, y1))
+				runStart = -1
+			}
+		}
+	}
+	return rects
+}
+
+// paintASCIICell paints one cell into its pixel rect.
+func paintASCIICell(dst []byte, stride, x0, x1, y0, y1 int, cell ASCIICell) {
+	mask := glyphMasks[cell.Rune]
+	fgB, fgG, fgR := uint32(cell.FG.B), uint32(cell.FG.G), uint32(cell.FG.R)
+	bgB, bgG, bgR := cell.BG.B, cell.BG.G, cell.BG.R
+	// Pre-map destination x offsets to glyph x slots once
+	// per cell; dividing per pixel dominated paint cost.
+	var xmap [512]uint8
+	cellW := x1 - x0
+	if cellW <= len(xmap) {
+		for dx := 0; dx < cellW; dx++ {
+			xmap[dx] = uint8(dx * asciiCellW / cellW)
+		}
+	}
+	for y := y0; y < y1; y++ {
+		row := dst[y*stride:]
+		var maskRow []uint8
+		if mask != nil && cell.Rune != ' ' {
+			gy := (y - y0) * asciiCellH / max(y1-y0, 1)
+			maskRow = mask[gy*asciiCellW : (gy+1)*asciiCellW]
+		}
+		for x := x0; x < x1; x++ {
+			d := row[x*4 : x*4+4]
+			if maskRow == nil {
+				d[0], d[1], d[2], d[3] = bgB, bgG, bgR, 0xff
+				continue
+			}
+			var gx int
 			if cellW <= len(xmap) {
-				for dx := 0; dx < cellW; dx++ {
-					xmap[dx] = uint8(dx * asciiCellW / cellW)
-				}
+				gx = int(xmap[x-x0])
+			} else {
+				gx = (x - x0) * asciiCellW / cellW
 			}
-			for y := y0; y < y1; y++ {
-				row := dst[y*stride:]
-				var maskRow []uint8
-				if mask != nil && cell.Rune != ' ' {
-					gy := (y - y0) * asciiCellH / max(y1-y0, 1)
-					maskRow = mask[gy*asciiCellW : (gy+1)*asciiCellW]
-				}
-				for x := x0; x < x1; x++ {
-					d := row[x*4 : x*4+4]
-					if maskRow == nil {
-						d[0], d[1], d[2], d[3] = bgB, bgG, bgR, 0xff
-						continue
-					}
-					var gx int
-					if cellW <= len(xmap) {
-						gx = int(xmap[x-x0])
-					} else {
-						gx = (x - x0) * asciiCellW / cellW
-					}
-					a := uint32(maskRow[gx])
-					if a == 0 {
-						d[0], d[1], d[2], d[3] = bgB, bgG, bgR, 0xff
-						continue
-					}
-					if a == 0xff { // basicfont masks are 0/0xff almost everywhere
-						d[0], d[1], d[2], d[3] = cell.FG.B, cell.FG.G, cell.FG.R, 0xff
-						continue
-					}
-					inv := 255 - a
-					d[0] = uint8((fgB*a + uint32(bgB)*inv) / 255)
-					d[1] = uint8((fgG*a + uint32(bgG)*inv) / 255)
-					d[2] = uint8((fgR*a + uint32(bgR)*inv) / 255)
-					d[3] = 0xff
-				}
+			a := uint32(maskRow[gx])
+			if a == 0 {
+				d[0], d[1], d[2], d[3] = bgB, bgG, bgR, 0xff
+				continue
 			}
+			if a == 0xff { // basicfont masks are 0/0xff almost everywhere
+				d[0], d[1], d[2], d[3] = cell.FG.B, cell.FG.G, cell.FG.R, 0xff
+				continue
+			}
+			inv := 255 - a
+			d[0] = uint8((fgB*a + uint32(bgB)*inv) / 255)
+			d[1] = uint8((fgG*a + uint32(bgG)*inv) / 255)
+			d[2] = uint8((fgR*a + uint32(bgR)*inv) / 255)
+			d[3] = 0xff
 		}
 	}
 }

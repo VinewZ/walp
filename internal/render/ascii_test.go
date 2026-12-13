@@ -113,6 +113,110 @@ func TestPaintASCIIBGRAAndTint(t *testing.T) {
 	}
 }
 
+func TestCellsEqual(t *testing.T) {
+	base := ASCIICell{Rune: '#', FG: color.RGBA{100, 100, 100, 0xff}, BG: color.RGBA{10, 10, 10, 0xff}}
+	within := base
+	within.FG.R += asciiColorTolerance
+	within.BG.B -= asciiColorTolerance
+	if !cellsEqual(base, within) {
+		t.Error("diff at tolerance boundary: cellsEqual = false, want true")
+	}
+	beyond := base
+	beyond.FG.R += asciiColorTolerance + 1
+	if cellsEqual(base, beyond) {
+		t.Error("diff beyond tolerance: cellsEqual = true, want false")
+	}
+	other := base
+	other.Rune = '+'
+	if cellsEqual(base, other) {
+		t.Error("different rune: cellsEqual = true, want false")
+	}
+}
+
+func TestPaintASCIIChanged(t *testing.T) {
+	// 2×1 grid over a 14×13 buffer (cell = 7×13 px).
+	bgCell := func(r uint8) ASCIICell {
+		return ASCIICell{Rune: ' ', FG: color.RGBA{255, 255, 255, 0xff}, BG: color.RGBA{r, 0, 0, 0xff}}
+	}
+	prev := &ASCIIGrid{Cols: 2, Rows: 1, Cells: []ASCIICell{bgCell(10), bgCell(20)}}
+	curr := &ASCIIGrid{Cols: 2, Rows: 1, Cells: []ASCIICell{bgCell(10), bgCell(200)}}
+
+	dst := make([]byte, 14*13*4)
+	PaintASCII(dst, 14*4, 14, 13, prev)
+	for i := range dst {
+		dst[i] = 0xEE // poison marker differentiates untouched bytes
+	}
+	// Restore prev contents, then paint only the change.
+	PaintASCII(dst, 14*4, 14, 13, prev)
+	rects := PaintASCIIChanged(dst, 14*4, 14, 13, curr, prev)
+
+	if len(rects) != 1 || rects[0] != image.Rect(7, 0, 14, 13) {
+		t.Fatalf("rects = %v, want [(7,0)-(14,13)]", rects)
+	}
+	// Left cell untouched: still BG red=10 (byte +2 in BGRA).
+	if got := dst[2]; got != 10 {
+		t.Errorf("unchanged cell R byte = %d, want 10", got)
+	}
+	// Right cell repainted: BG red=200.
+	if got := dst[7*4+2]; got != 200 {
+		t.Errorf("changed cell R byte = %d, want 200", got)
+	}
+
+	// Identical grid: no rects, buffer untouched.
+	rects = PaintASCIIChanged(dst, 14*4, 14, 13, curr, curr)
+	if len(rects) != 0 {
+		t.Errorf("identical grid rects = %v, want none", rects)
+	}
+
+	// Nil prev: full paint + one full rect.
+	rects = PaintASCIIChanged(dst, 14*4, 14, 13, curr, nil)
+	if len(rects) != 1 || rects[0] != image.Rect(0, 0, 14, 13) {
+		t.Errorf("nil prev rects = %v, want full-surface rect", rects)
+	}
+}
+
+func TestPaintASCIIChangedRunMerging(t *testing.T) {
+	cell := ASCIICell{Rune: ' ', FG: color.RGBA{0, 0, 0, 0xff}, BG: color.RGBA{0, 0, 0, 0xff}}
+	changed := ASCIICell{Rune: ' ', FG: color.RGBA{0, 0, 0, 0xff}, BG: color.RGBA{255, 0, 0, 0xff}}
+	prev := &ASCIIGrid{Cols: 4, Rows: 1, Cells: []ASCIICell{cell, cell, cell, cell}}
+	curr := &ASCIIGrid{Cols: 4, Rows: 1, Cells: []ASCIICell{changed, changed, cell, changed}}
+	dst := make([]byte, 28*13*4)
+	rects := PaintASCIIChanged(dst, 28*4, 28, 13, curr, prev)
+	want := []image.Rectangle{image.Rect(0, 0, 14, 13), image.Rect(21, 0, 28, 13)}
+	if len(rects) != len(want) {
+		t.Fatalf("rects = %v, want %v", rects, want)
+	}
+	for i := range want {
+		if rects[i] != want[i] {
+			t.Errorf("rects[%d] = %v, want %v", i, rects[i], want[i])
+		}
+	}
+}
+
+func BenchmarkPaintASCIIDiff(b *testing.B) {
+	const w, h = 1920, 1080
+	dst := make([]byte, w*h*4)
+	prev := ConvertRGBA(solidRGBA(64, 64, color.RGBA{30, 40, 90, 0xff}), w, h, 160)
+	curr := ConvertRGBA(solidRGBA(64, 64, color.RGBA{32, 41, 95, 0xff}), w, h, 160)
+	PaintASCII(dst, w*4, w, h, prev)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		PaintASCIIChanged(dst, w*4, w, h, curr, prev)
+	}
+}
+
+func BenchmarkPaintASCIIFull(b *testing.B) {
+	const w, h = 1920, 1080
+	dst := make([]byte, w*h*4)
+	grid := ConvertRGBA(solidRGBA(64, 64, color.RGBA{30, 40, 90, 0xff}), w, h, 160)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		PaintASCII(dst, w*4, w, h, grid)
+	}
+}
+
 func TestPaintASCIISpaceIsBackground(t *testing.T) {
 	dst := make([]byte, 14*13*4)
 	grid := &ASCIIGrid{Cols: 1, Rows: 1, Cells: []ASCIICell{{

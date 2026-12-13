@@ -78,7 +78,9 @@ walp ~/Pictures/wallpaper.png &
   character comes from its luminance, the glyph is drawn in the
   cell's average color (luminance-boosted so dark colors stay
   visible) over a darkened average-color background. Works for
-  stills and video; video ASCII costs more CPU than normal playback
-  (per-pixel glyph painting, currently at full output resolution).
+  stills and video. Video ASCII diffs each frame's grid against the
+  grid last painted into the same pool buffer and repaints (and
+  damages) only changed cells, so mostly-static scenes cost far
+  less than a full repaint every frame.
   Glyphs use the public-domain misc-fixed 7×13 bitmap font from
   `golang.org/x/image/font/basicfont`.

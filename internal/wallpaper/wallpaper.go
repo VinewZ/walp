@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"log"
 	"os"
 	"path/filepath"
@@ -180,6 +181,14 @@ type output struct {
 	frameCb *client.Callback
 	current *shmbuf.Buffer // last buffer attached (for re-commit)
 	primed  bool           // placeholder buffer committed; callbacks flow
+
+	// ASCII video diffing: last grid painted into each pool buffer,
+	// so a repainted buffer only needs its changed cells updated
+	// (buffers rotate, so the comparison basis is per-buffer).
+	// Keyed to the buffer size it was built for; a resize resets it
+	// (the pool destroys old-size buffers, orphaning their entries).
+	lastGrid   map[*shmbuf.Buffer]*render.ASCIIGrid
+	lastGridWH [2]int
 
 	width, height    uint32 // last configured logical size
 	bufferW, bufferH int32  // size of the current buffer, in pixels
@@ -641,8 +650,18 @@ func (a *app) primeOutput(out *output) error {
 	return nil
 }
 
-// attachBuffer sets scale, attaches buffer and commits it.
+// attachBuffer sets scale, attaches buffer and commits it with
+// full-surface damage.
 func (a *app) attachBuffer(out *output, buffer *shmbuf.Buffer, bufferW, bufferH int32) error {
+	return a.attachBufferDamage(out, buffer, bufferW, bufferH,
+		[]image.Rectangle{image.Rect(0, 0, int(bufferW), int(bufferH))})
+}
+
+// attachBufferDamage is attachBuffer with explicit damage rects
+// (buffer coordinates). An empty rect list commits with no damage:
+// the buffer content is already on screen unchanged, but the
+// commit still paces the armed frame callback.
+func (a *app) attachBufferDamage(out *output, buffer *shmbuf.Buffer, bufferW, bufferH int32, damage []image.Rectangle) error {
 	if out.scale != 1 {
 		if err := out.surface.SetBufferScale(out.scale); err != nil {
 			return fmt.Errorf("set buffer scale: %w", err)
@@ -651,8 +670,10 @@ func (a *app) attachBuffer(out *output, buffer *shmbuf.Buffer, bufferW, bufferH 
 	if err := out.surface.Attach(buffer.WLBuffer(), 0, 0); err != nil {
 		return fmt.Errorf("attach buffer: %w", err)
 	}
-	if err := out.surface.DamageBuffer(0, 0, bufferW, bufferH); err != nil {
-		return fmt.Errorf("damage buffer: %w", err)
+	for _, r := range damage {
+		if err := out.surface.DamageBuffer(int32(r.Min.X), int32(r.Min.Y), int32(r.Dx()), int32(r.Dy())); err != nil {
+			return fmt.Errorf("damage buffer: %w", err)
+		}
 	}
 	if err := out.surface.Commit(); err != nil {
 		return fmt.Errorf("commit buffer: %w", err)
@@ -757,16 +778,36 @@ func (a *app) paintVideoFrame() bool {
 			a.fail(err)
 			return false
 		}
+		var grid *render.ASCIIGrid
+		var damage []image.Rectangle
 		if a.asciiCols > 0 {
-			grid := a.asciiGridFor(frame, version, int(bufferW), int(bufferH))
-			render.PaintASCII(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), grid)
+			if out.lastGridWH != [2]int{int(bufferW), int(bufferH)} {
+				out.lastGrid, out.lastGridWH = nil, [2]int{int(bufferW), int(bufferH)}
+			}
+			grid = a.asciiGridFor(frame, version, int(bufferW), int(bufferH))
+			// Diff against the grid last painted into THIS buffer;
+			// unchanged cells (and their damage) are skipped.
+			damage = render.PaintASCIIChanged(buffer.Data(), int(bufferW*4),
+				int(bufferW), int(bufferH), grid, out.lastGrid[buffer])
 		} else {
 			render.FillPixels(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH),
 				frame.Pix, frame.Width, frame.Height, 2, 1, 0)
 		}
-		if err := a.attachBuffer(out, buffer, bufferW, bufferH); err != nil {
+		var attachErr error
+		if a.asciiCols > 0 {
+			attachErr = a.attachBufferDamage(out, buffer, bufferW, bufferH, damage)
+		} else {
+			attachErr = a.attachBuffer(out, buffer, bufferW, bufferH)
+		}
+		if err := attachErr; err != nil {
 			a.fail(err)
 			return false
+		}
+		if a.asciiCols > 0 {
+			if out.lastGrid == nil {
+				out.lastGrid = make(map[*shmbuf.Buffer]*render.ASCIIGrid)
+			}
+			out.lastGrid[buffer] = grid
 		}
 		out.current = buffer
 		painted = true
@@ -944,6 +985,7 @@ func (a *app) destroyOutput(out *output) {
 		out.pool.Destroy()
 		out.pool = nil
 		out.current = nil
+		out.lastGrid = nil
 	}
 	if out.frameCb != nil {
 		_ = out.frameCb.Destroy()
