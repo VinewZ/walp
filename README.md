@@ -12,6 +12,10 @@ created per output and follows output hotplug and scale changes.
 
 *A looping video wallpaper on Hyprland (1920×1080).*
 
+![walp colored ASCII video wallpaper](screenshot-ascii.jpg)
+
+*The same clip in colored ASCII mode (`WALP_ASCII=300`).*
+
 ## Usage
 
 ```sh
