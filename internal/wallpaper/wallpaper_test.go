@@ -66,6 +66,43 @@ func TestStateHas(t *testing.T) {
 	}
 }
 
+func TestASCIIColsFromEnv(t *testing.T) {
+	tests := []struct {
+		val     string
+		set     bool
+		want    int
+		wantErr bool
+	}{
+		{set: false, want: 0},
+		{val: "", set: true, want: 0},
+		{val: "0", set: true, want: 0},
+		{val: "1", set: true, want: DefaultASCIICols},
+		{val: "160", set: true, want: 160},
+		{val: "20", set: true, want: 20},
+		{val: "1000", set: true, want: 1000},
+		{val: "19", set: true, wantErr: true},
+		{val: "1001", set: true, wantErr: true},
+		{val: "abc", set: true, wantErr: true},
+		{val: "-5", set: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		if tt.set {
+			t.Setenv("WALP_ASCII", tt.val)
+		} else {
+			if err := os.Unsetenv("WALP_ASCII"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := asciiColsFromEnv()
+		if tt.wantErr && err == nil {
+			t.Errorf("WALP_ASCII=%q: err = nil, want error", tt.val)
+		}
+		if !tt.wantErr && (err != nil || got != tt.want) {
+			t.Errorf("WALP_ASCII=%q: got %d, err %v; want %d, nil", tt.val, got, err, tt.want)
+		}
+	}
+}
+
 func TestClassify(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) string {

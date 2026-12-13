@@ -1,4 +1,6 @@
 github.com/vcaesar/go-wayland v0.50.0 h1:48ySBcQ5K5VuX9xL89LaTjv2DiHXenCmyqtj0Va6Hlg=
 github.com/vcaesar/go-wayland v0.50.0/go.mod h1:yHzUxYXNPOFBohIA0FLWvapIULai2w/ZO2pCeyjsU88=
+golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
+golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

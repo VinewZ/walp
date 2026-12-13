@@ -26,7 +26,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Printf("%s\n\nDisplay an image or video as a wallpaper on every Wayland output.\nVideos loop forever, pause while hidden behind other windows, and require ffmpeg in PATH.\n\nArguments:\n  <image-or-video>  path to a PNG/JPEG image or a video file (mp4, mkv, webm, …)\n", usage)
+		fmt.Printf("%s\n\nDisplay an image or video as a wallpaper on every Wayland output.\nVideos loop forever, pause while hidden behind other windows, and require ffmpeg in PATH.\n\nArguments:\n  <image-or-video>  path to a PNG/JPEG image or a video file (mp4, mkv, webm, …)\n\nEnvironment:\n  WALP_ASCII=<cols>  render as colored ASCII art with <cols> columns (1 = %d)\n  WALP_DEBUG=1       log pause/resume and decoder transitions\n", usage, wallpaper.DefaultASCIICols)
 		return nil
 	}
 	if len(args) != 1 {

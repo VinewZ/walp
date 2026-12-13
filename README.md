@@ -73,3 +73,12 @@ walp ~/Pictures/wallpaper.png &
 - Video memory is dominated by ffmpeg itself (~100–160 MB RSS for
   1080p output, depending on the build); walp's own footprint stays
   close to the still-image path plus three pooled buffers per output.
+- Set `WALP_ASCII=<cols>` (e.g. `WALP_ASCII=160`, or `1` for 160) to
+  render the image or video as **colored ASCII art**: each cell's
+  character comes from its luminance, the glyph is drawn in the
+  cell's average color (luminance-boosted so dark colors stay
+  visible) over a darkened average-color background. Works for
+  stills and video; video ASCII costs more CPU than normal playback
+  (per-pixel glyph painting, currently at full output resolution).
+  Glyphs use the public-domain misc-fixed 7×13 bitmap font from
+  `golang.org/x/image/font/basicfont`.

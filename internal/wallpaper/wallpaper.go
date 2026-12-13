@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,27 @@ const hiddenTimeout = 2 * time.Second
 // behaviour per compositor.
 var debugEnabled = os.Getenv("WALP_DEBUG") != ""
 
+// DefaultASCIICols is the column count for a bare WALP_ASCII=1.
+const DefaultASCIICols = 160
+
+// asciiColsFromEnv parses WALP_ASCII: unset/"0" disables colored
+// ASCII mode, "1" selects defaultASCIICols, otherwise it is the
+// column count (20..1000).
+func asciiColsFromEnv() (int, error) {
+	v := os.Getenv("WALP_ASCII")
+	if v == "" || v == "0" {
+		return 0, nil
+	}
+	if v == "1" {
+		return DefaultASCIICols, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 20 || n > 1000 {
+		return 0, fmt.Errorf("invalid WALP_ASCII=%q: want a column count 20..1000 (or 1 for %d)", v, DefaultASCIICols)
+	}
+	return n, nil
+}
+
 func debugf(format string, args ...any) {
 	if debugEnabled {
 		log.Printf("walp: "+format, args...)
@@ -56,9 +78,14 @@ func debugf(format string, args ...any) {
 // decoded by a system ffmpeg subprocess (see internal/video) into
 // a latest-frame slot; nothing video-sized is retained either.
 func Run(ctx context.Context, path string) error {
+	asciiCols, err := asciiColsFromEnv()
+	if err != nil {
+		return err
+	}
 	app := &app{
 		path:      path,
 		video:     classify(path),
+		asciiCols: asciiCols,
 		formats:   make(map[client.ShmFormat]bool),
 		outputs:   make(map[uint32]*output),
 		toplevels: make(map[*foreigntoplevel.ForeignToplevelHandle]*toplevelState),
@@ -89,6 +116,14 @@ func Run(ctx context.Context, path string) error {
 type app struct {
 	path  string // wallpaper image or video path
 	video bool   // true when path is a video (ffmpeg-decoded)
+
+	// Colored ASCII mode (WALP_ASCII): when asciiCols > 0, paints
+	// go through render's ASCII conversion instead of Fill. The
+	// grid cache lets same-size outputs share one conversion of a
+	// video frame version; dispatch-goroutine only.
+	asciiCols    int
+	asciiGrid    *render.ASCIIGrid
+	asciiGridVer uint64
 
 	// Video state. lastPainted is touched only on the dispatch
 	// goroutine; decoder and the visibility atomics are shared
@@ -246,15 +281,21 @@ func (a *app) loop(ctx context.Context) error {
 	}()
 
 	for {
+		// Prefer a clean shutdown over a fatal recorded by a paint
+		// that raced the ctx-driven connection close (its writes
+		// fail with "use of closed network connection").
+		if ctx.Err() != nil {
+			return nil
+		}
 		if a.fatal != nil {
 			return a.fatal
 		}
 		if err := a.display.Context().Dispatch(); err != nil {
-			if a.fatal != nil {
-				return a.fatal
-			}
 			if ctx.Err() != nil {
 				return nil
+			}
+			if a.fatal != nil {
+				return a.fatal
 			}
 			return fmt.Errorf("dispatch: %w", err)
 		}
@@ -716,8 +757,13 @@ func (a *app) paintVideoFrame() bool {
 			a.fail(err)
 			return false
 		}
-		render.FillPixels(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH),
-			frame.Pix, frame.Width, frame.Height, 2, 1, 0)
+		if a.asciiCols > 0 {
+			grid := a.asciiGridFor(frame, version, int(bufferW), int(bufferH))
+			render.PaintASCII(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), grid)
+		} else {
+			render.FillPixels(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH),
+				frame.Pix, frame.Width, frame.Height, 2, 1, 0)
+		}
 		if err := a.attachBuffer(out, buffer, bufferW, bufferH); err != nil {
 			a.fail(err)
 			return false
@@ -729,6 +775,21 @@ func (a *app) paintVideoFrame() bool {
 		a.lastPainted = version
 	}
 	return painted
+}
+
+// asciiGridFor returns the colored-ASCII grid for one video frame
+// version at the given output size, reusing the cached conversion
+// when version and dimensions match (the common case: several
+// same-size outputs painting one frame).
+func (a *app) asciiGridFor(frame *video.Frame, version uint64, dstW, dstH int) *render.ASCIIGrid {
+	cols, rows := render.ASCIIDims(a.asciiCols, dstW, dstH)
+	if a.asciiGrid != nil && a.asciiGridVer == version &&
+		a.asciiGrid.Cols == cols && a.asciiGrid.Rows == rows {
+		return a.asciiGrid
+	}
+	grid := render.ConvertPixels(frame.Pix, frame.Width, frame.Height, 2, 1, 0, dstW, dstH, a.asciiCols)
+	a.asciiGrid, a.asciiGridVer = grid, version
+	return grid
 }
 
 // neededSize returns the largest buffer size across outputs with a
@@ -823,7 +884,13 @@ func (a *app) renderOutput(out *output) error {
 	if err != nil {
 		return err
 	}
-	if err := render.FillFile(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), a.path); err != nil {
+	paint := render.FillFile
+	if a.asciiCols > 0 {
+		paint = func(dst []byte, stride, dstW, dstH int, path string) error {
+			return render.FillFileASCII(dst, stride, dstW, dstH, path, a.asciiCols)
+		}
+	}
+	if err := paint(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), a.path); err != nil {
 		buffer.Destroy()
 		return err
 	}
