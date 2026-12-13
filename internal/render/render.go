@@ -56,14 +56,36 @@ func FillFile(dst []byte, stride, dstW, dstH int, path string) error {
 // ARGB8888/XRGB8888) with the given row stride in bytes.
 func Fill(dst []byte, stride, dstW, dstH int, src *image.RGBA) {
 	bounds := src.Bounds()
-	crop := fillCropRect(bounds.Dx(), bounds.Dy(), dstW, dstH)
+	FillPixels(dst, stride, dstW, dstH, src.Pix, bounds.Dx(), bounds.Dy(), 0, 1, 2)
+}
 
+// FillPixels is Fill over a raw 4-bytes-per-pixel source: src holds
+// srcW×srcH pixels and rOff/gOff/bOff give the byte offset of each
+// channel within a pixel. Destination pixels are written in
+// B,G,R,0xff order. When source and destination sizes match, the
+// per-pixel float sampling collapses to a plain copy/channel
+// shuffle — the fast path video frames at output size take.
+func FillPixels(dst []byte, stride, dstW, dstH int, src []byte, srcW, srcH, rOff, gOff, bOff int) {
+	if srcW == dstW && srcH == dstH && stride == dstW*4 {
+		if bOff == 0 && gOff == 1 && rOff == 2 {
+			copy(dst, src)
+		} else {
+			for i := 0; i < dstW*dstH; i++ {
+				s := src[i*4:]
+				d := dst[i*4:]
+				d[0], d[1], d[2], d[3] = s[bOff], s[gOff], s[rOff], 0xff
+			}
+		}
+		return
+	}
+
+	crop := fillCropRect(srcW, srcH, dstW, dstH)
 	for y := 0; y < dstH; y++ {
 		sy := float64(crop.Min.Y) + (float64(y)+0.5)*float64(crop.Dy())/float64(dstH) - 0.5
 		row := dst[y*stride:]
 		for x := 0; x < dstW; x++ {
 			sx := float64(crop.Min.X) + (float64(x)+0.5)*float64(crop.Dx())/float64(dstW) - 0.5
-			r, g, b := bilinearSample(src, sx, sy)
+			r, g, b := bilinearSamplePixels(src, srcW, srcH, sx, sy, rOff, gOff, bOff)
 			row[x*4+0] = b
 			row[x*4+1] = g
 			row[x*4+2] = r
@@ -85,17 +107,16 @@ func fillCropRect(srcW, srcH, dstW, dstH int) image.Rectangle {
 	return image.Rect(x0, y0, x0+cropW, y0+cropH)
 }
 
-// bilinearSample interpolates src at the fractional pixel position
-// (sx, sy), clamped to the image bounds.
-func bilinearSample(src *image.RGBA, sx, sy float64) (r, g, b uint8) {
-	bounds := src.Bounds()
-	sx = math.Min(math.Max(sx, float64(bounds.Min.X)), float64(bounds.Max.X-1))
-	sy = math.Min(math.Max(sy, float64(bounds.Min.Y)), float64(bounds.Max.Y-1))
+// bilinearSamplePixels interpolates src at the fractional pixel
+// position (sx, sy), clamped to the source bounds.
+func bilinearSamplePixels(src []byte, srcW, srcH int, sx, sy float64, rOff, gOff, bOff int) (r, g, b uint8) {
+	sx = math.Min(math.Max(sx, 0), float64(srcW-1))
+	sy = math.Min(math.Max(sy, 0), float64(srcH-1))
 
 	x0 := int(math.Floor(sx))
 	y0 := int(math.Floor(sy))
-	x1 := min(x0+1, bounds.Max.X-1)
-	y1 := min(y0+1, bounds.Max.Y-1)
+	x1 := min(x0+1, srcW-1)
+	y1 := min(y0+1, srcH-1)
 	fx := sx - float64(x0)
 	fy := sy - float64(y0)
 
@@ -109,10 +130,10 @@ func bilinearSample(src *image.RGBA, sx, sy float64) (r, g, b uint8) {
 		{x0, y1, (1 - fx) * fy},
 		{x1, y1, fx * fy},
 	} {
-		i := src.PixOffset(sample.x, sample.y)
-		acc[0] += float64(src.Pix[i+0]) * sample.weight
-		acc[1] += float64(src.Pix[i+1]) * sample.weight
-		acc[2] += float64(src.Pix[i+2]) * sample.weight
+		i := (sample.y*srcW + sample.x) * 4
+		acc[0] += float64(src[i+rOff]) * sample.weight
+		acc[1] += float64(src[i+gOff]) * sample.weight
+		acc[2] += float64(src[i+bOff]) * sample.weight
 	}
 	return uint8(math.Round(acc[0])), uint8(math.Round(acc[1])), uint8(math.Round(acc[2]))
 }

@@ -1,5 +1,6 @@
-// Command walp displays an image as a wallpaper on every Wayland
-// output, using the wlr layer-shell protocol.
+// Command walp displays an image or video as a wallpaper on every
+// Wayland output, using the wlr layer-shell protocol. Videos are
+// decoded by the system's ffmpeg (must be in PATH).
 package main
 
 import (
@@ -14,7 +15,7 @@ import (
 	"github.com/vinewz/walp/internal/wallpaper"
 )
 
-const usage = "usage: walp <image>"
+const usage = "usage: walp <image-or-video>"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -25,7 +26,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Printf("%s\n\nDisplay an image as a wallpaper on every Wayland output.\n\nArguments:\n  <image>  path to a PNG or JPEG image\n", usage)
+		fmt.Printf("%s\n\nDisplay an image or video as a wallpaper on every Wayland output.\nVideos loop forever, pause while hidden behind other windows, and require ffmpeg in PATH.\n\nArguments:\n  <image-or-video>  path to a PNG/JPEG image or a video file (mp4, mkv, webm, …)\n", usage)
 		return nil
 	}
 	if len(args) != 1 {

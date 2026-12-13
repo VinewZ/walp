@@ -1,21 +1,23 @@
 # walp
 
-Display an image as a wallpaper on every Wayland output, using the
-`wlr-layer-shell` protocol (background layer).
+Display an image or video as a wallpaper on every Wayland output,
+using the `wlr-layer-shell` protocol (background layer).
 
 The image is scaled to *fill* each output: it covers the whole screen
-without distortion, centre-cropping any overflow. One surface is
+without distortion, centre-cropping any overflow. Videos loop forever
+and are likewise cover-cropped by the decoder. One surface is
 created per output and follows output hotplug and scale changes.
 
 ## Usage
 
 ```sh
-walp <image>
+walp <image-or-video>
 ```
 
-`<image>` is the path to a PNG or JPEG file — the only argument.
-`walp` keeps running until terminated (`SIGINT`/`SIGTERM`); to change
-the wallpaper, stop it and start it again with the new image.
+`<image-or-video>` is the path to a PNG/JPEG image or a video file
+(mp4, mkv, webm, mov, …) — the only argument. `walp` keeps running
+until terminated (`SIGINT`/`SIGTERM`); to change the wallpaper, stop
+it and start it again with the new media.
 
 ## Build
 
@@ -56,3 +58,18 @@ walp ~/Pictures/wallpaper.png &
 - The decoded image is not retained between paints (it is re-decoded
   on resize/scale changes), so steady-state memory stays close to
   the per-output framebuffers plus the Go runtime baseline.
+- Videos are decoded by the **system ffmpeg** (`ffmpeg` and `ffprobe`
+  must be in `PATH`; nothing is bundled). Playback loops forever at
+  the source frame rate capped at 30 fps, cover-cropped to the
+  largest output; smaller outputs are downscaled from the shared
+  decoded frame. No audio is played.
+- When every output is covered by a fullscreen or maximized window,
+  video playback **pauses** (like Wallpaper Engine's *Pause*
+  performance option): the decoder stops consuming frames, CPU use
+  drops to ~0, and retained frame buffers are released. Detection
+  uses `zwlr_foreign_toplevel_management_v1` when available, with a
+  frame-callback-silence fallback. Set `WALP_DEBUG=1` to log
+  pause/resume transitions.
+- Video memory is dominated by ffmpeg itself (~100–160 MB RSS for
+  1080p output, depending on the build); walp's own footprint stays
+  close to the still-image path plus three pooled buffers per output.

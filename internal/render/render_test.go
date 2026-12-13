@@ -147,6 +147,47 @@ func TestDecodeImage(t *testing.T) {
 	}
 }
 
+func TestFillPixelsIdentityBGRA(t *testing.T) {
+	// BGRA source at destination size: plain copy, alpha preserved.
+	src := []byte{10, 20, 30, 0xff, 40, 50, 60, 0x80}
+	dst := make([]byte, len(src))
+	FillPixels(dst, 8, 2, 1, src, 2, 1, 2, 1, 0)
+	for i := range src {
+		if dst[i] != src[i] {
+			t.Errorf("dst[%d] = %d, want %d (dst=%v)", i, dst[i], src[i], dst)
+		}
+	}
+}
+
+func TestFillPixelsShuffleAndSample(t *testing.T) {
+	// RGBA-order source at destination size: channels shuffle to BGR.
+	src := []byte{30, 20, 10, 0xff, 60, 50, 40, 0xff}
+	dst := make([]byte, 8)
+	FillPixels(dst, 8, 2, 1, src, 2, 1, 0, 1, 2)
+	want := []byte{10, 20, 30, 0xff, 40, 50, 60, 0xff}
+	for i := range want {
+		if dst[i] != want[i] {
+			t.Errorf("shuffle dst[%d] = %d, want %d (dst=%v)", i, dst[i], want[i], dst)
+		}
+	}
+
+	// 2x2 BGRA downscaled to 1x1 (same aspect, no crop): bilinear
+	// average of all four pixels. R values 0/40/80/120 average to 60;
+	// G and B are constant.
+	bgra := []byte{
+		200, 10, 0, 0xff, 200, 10, 40, 0xff,
+		200, 10, 80, 0xff, 200, 10, 120, 0xff,
+	}
+	dst2 := make([]byte, 4)
+	FillPixels(dst2, 4, 1, 1, bgra, 2, 2, 2, 1, 0)
+	want2 := []byte{200, 10, 60, 0xff}
+	for i := range want2 {
+		if dst2[i] != want2[i] {
+			t.Errorf("sample dst[%d] = %d, want %d (dst=%v)", i, dst2[i], want2[i], dst2)
+		}
+	}
+}
+
 func TestFillFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "img.png")
 	f, err := os.Create(path)
