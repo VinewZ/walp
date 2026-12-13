@@ -8,6 +8,10 @@ without distortion, centre-cropping any overflow. Videos loop forever
 and are likewise cover-cropped by the decoder. One surface is
 created per output and follows output hotplug and scale changes.
 
+![walp video wallpaper on Hyprland](screenshot.jpg)
+
+*A looping video wallpaper on Hyprland (1920×1080).*
+
 ## Usage
 
 ```sh
