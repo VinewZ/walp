@@ -36,6 +36,19 @@ func DecodeImage(path string) (*image.RGBA, error) {
 	return rgba, nil
 }
 
+// FillFile decodes the image at path and paints it into dst as Fill
+// describes. The decoded image is released on return, so callers that
+// render rarely (wallpapers render on resize only) retain no
+// full-resolution copy between paints.
+func FillFile(dst []byte, stride, dstW, dstH int, path string) error {
+	img, err := DecodeImage(path)
+	if err != nil {
+		return err
+	}
+	Fill(dst, stride, dstW, dstH, img)
+	return nil
+}
+
 // Fill draws src into dst covering the whole dstW×dstH area,
 // centre-cropping src as needed ("fill" mode: the image is scaled
 // to cover the destination without distortion, cropping overflow).

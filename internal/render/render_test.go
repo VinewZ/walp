@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -143,6 +144,36 @@ func TestDecodeImage(t *testing.T) {
 				t.Errorf("solid pixel = (%d,%d,%d), want approx (200,100,50)", r>>8, g>>8, b>>8)
 			}
 		})
+	}
+}
+
+func TestFillFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "img.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	src.Set(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	src.Set(1, 1, color.RGBA{R: 100, G: 110, B: 120, A: 255})
+	if err := png.Encode(f, src); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	dst := make([]byte, 2*2*4)
+	if err := FillFile(dst, 8, 2, 2, path); err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte{30, 20, 10, 0xff}; !slices.Equal(dst[:4], want) {
+		t.Errorf("first pixel = %v, want %v", dst[:4], want)
+	}
+	if want := []byte{120, 110, 100, 0xff}; !slices.Equal(dst[12:], want) {
+		t.Errorf("last pixel = %v, want %v", dst[12:], want)
+	}
+
+	if err := FillFile(dst, 8, 2, 2, filepath.Join(t.TempDir(), "missing.png")); err == nil {
+		t.Error("missing file: want error, got nil")
 	}
 }
 

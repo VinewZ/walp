@@ -5,7 +5,8 @@ package wallpaper
 import (
 	"context"
 	"fmt"
-	"image"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/vcaesar/go-wayland/client"
@@ -16,12 +17,22 @@ import (
 
 const namespace = "walp"
 
-// Run connects to the compositor, displays img as the wallpaper and
-// blocks dispatching events until ctx is cancelled or a fatal
-// protocol error occurs.
-func Run(ctx context.Context, img *image.RGBA) error {
+// Run connects to the compositor, displays the image at path as the
+// wallpaper and blocks dispatching events until ctx is cancelled or
+// a fatal protocol error occurs.
+//
+// The image is validated before connecting (so a bad path fails
+// fast) but deliberately not retained: its decoded form can be tens
+// of megabytes, and painting happens only on configure events, so
+// each paint re-decodes from disk and releases the copy.
+func Run(ctx context.Context, path string) error {
+	if _, err := render.DecodeImage(path); err != nil {
+		return err
+	}
+	releaseHeap()
+
 	app := &app{
-		image:   img,
+		path:    path,
 		formats: make(map[client.ShmFormat]bool),
 		outputs: make(map[uint32]*output),
 	}
@@ -36,7 +47,7 @@ func Run(ctx context.Context, img *image.RGBA) error {
 // protocol traffic happens on a single goroutine (the dispatch loop,
 // and setup before it), so no locking is needed.
 type app struct {
-	image *image.RGBA
+	path string // wallpaper image, re-decoded on every paint
 
 	display    *client.Display
 	registry   *client.Registry
@@ -171,6 +182,14 @@ func (a *app) close() {
 		a.destroyOutput(out)
 	}
 	_ = a.display.Context().Close()
+}
+
+// releaseHeap forces a collection and returns idle heap pages to
+// the OS. Painting is rare (configure events only), so the pause is
+// irrelevant next to the steady-state RSS it saves.
+func releaseHeap() {
+	runtime.GC()
+	debug.FreeOSMemory()
 }
 
 // fail records the first fatal error and unblocks the dispatch loop
@@ -313,7 +332,15 @@ func (a *app) renderOutput(out *output) error {
 	if err != nil {
 		return err
 	}
-	render.Fill(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), a.image)
+	if err := render.FillFile(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), a.path); err != nil {
+		buffer.Destroy()
+		return err
+	}
+	// The decoded source is tens of megabytes for large images and
+	// now unreachable; hand its heap pages back to the OS instead of
+	// letting the scavenger trickle them out, so steady-state RSS
+	// stays at the per-output buffers plus the runtime baseline.
+	releaseHeap()
 
 	if out.scale != 1 {
 		if err := out.surface.SetBufferScale(out.scale); err != nil {

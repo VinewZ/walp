@@ -53,3 +53,6 @@ walp ~/Pictures/wallpaper.png &
 - Requires a compositor implementing `zwlr_layer_shell_v1`
   (Hyprland, sway, and other wlroots-based compositors).
 - PNG and JPEG decoding uses the standard library only.
+- The decoded image is not retained between paints (it is re-decoded
+  on resize/scale changes), so steady-state memory stays close to
+  the per-output framebuffers plus the Go runtime baseline.

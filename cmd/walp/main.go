@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
-	"github.com/vinewz/walp/internal/render"
 	"github.com/vinewz/walp/internal/wallpaper"
 )
 
@@ -32,15 +32,13 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 
-	// Decode before connecting so a bad path fails fast, without
-	// leaving a half-initialised client attached to the compositor.
-	img, err := render.DecodeImage(args[0])
-	if err != nil {
-		return err
-	}
+	// walp is a long-lived daemon whose live heap is tiny once the
+	// wallpaper is painted; a tighter GC target keeps the idle heap
+	// (and RSS) near that floor instead of the default 2x headroom.
+	debug.SetGCPercent(50)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	return wallpaper.Run(ctx, img)
+	return wallpaper.Run(ctx, args[0])
 }
