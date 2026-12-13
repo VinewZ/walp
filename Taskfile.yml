@@ -1,0 +1,58 @@
+# walp task runner. See https://taskfile.dev for usage.
+version: '3'
+
+vars:
+  BIN_NAME: walp
+  OUT_DIR: out
+  BIN: '{{.OUT_DIR}}/{{.BIN_NAME}}'
+
+env:
+  # walp is pure Go; keep builds reproducible and cgo-free.
+  CGO_ENABLED: '0'
+
+tasks:
+  default:
+    desc: Build everything and run the full check suite
+    deps: [all]
+
+  all:
+    desc: Build, vet and test
+    deps: [build, vet, test]
+
+  build:
+    desc: Build the walp binary into out/
+    cmds:
+      - go build -trimpath -o {{.BIN}} ./cmd/walp
+    sources:
+      - '**/*.go'
+      - go.mod
+      - go.sum
+    generates:
+      - '{{.BIN}}'
+
+  run:
+    desc: 'Build and run walp, e.g. task run -- $HOME/Pictures/wall.jpg'
+    deps: [build]
+    cmds:
+      - '{{.BIN}} {{.CLI_ARGS}}'
+
+  test:
+    desc: Run all tests
+    cmds:
+      - go test ./...
+
+  vet:
+    desc: Run go vet and check formatting
+    cmds:
+      - go vet ./...
+      - 'test -z "$(gofmt -l cmd internal)"'
+
+  fmt:
+    desc: Format all Go sources
+    cmds:
+      - gofmt -w cmd internal
+
+  clean:
+    desc: Remove build outputs
+    cmds:
+      - rm -rf {{.OUT_DIR}}

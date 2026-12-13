@@ -1,4 +1,6 @@
-package main
+// Package wallpaper connects to a Wayland compositor and displays
+// an image as a background layer-shell surface on every output.
+package wallpaper
 
 import (
 	"context"
@@ -8,9 +10,27 @@ import (
 
 	"github.com/vcaesar/go-wayland/client"
 	layershell "github.com/vcaesar/go-wayland/wlr/layer-shell-v1"
+	"github.com/vinewz/walp/internal/render"
+	"github.com/vinewz/walp/internal/shmbuf"
 )
 
 const namespace = "walp"
+
+// Run connects to the compositor, displays img as the wallpaper and
+// blocks dispatching events until ctx is cancelled or a fatal
+// protocol error occurs.
+func Run(ctx context.Context, img *image.RGBA) error {
+	app := &app{
+		image:   img,
+		formats: make(map[client.ShmFormat]bool),
+		outputs: make(map[uint32]*output),
+	}
+	if err := app.connect(); err != nil {
+		return err
+	}
+	defer app.close()
+	return app.loop(ctx)
+}
 
 // app holds the Wayland connection and every bound global. All
 // protocol traffic happens on a single goroutine (the dispatch loop,
@@ -42,29 +62,12 @@ type output struct {
 
 	surface *client.Surface
 	layer   *layershell.LayerSurface
-	buffer  *shmBuffer
+	buffer  *shmbuf.Buffer
 
 	width, height    uint32 // last configured logical size
 	bufferW, bufferH int32  // size of the current buffer, in pixels
 
 	destroyed bool
-}
-
-func newApp(img *image.RGBA) *app {
-	return &app{
-		image:   img,
-		formats: make(map[client.ShmFormat]bool),
-		outputs: make(map[uint32]*output),
-	}
-}
-
-// fail records the first fatal error and unblocks the dispatch loop
-// by closing the connection.
-func (a *app) fail(err error) {
-	if a.fatal == nil {
-		a.fatal = err
-	}
-	_ = a.display.Context().Close()
 }
 
 // connect establishes the connection, binds the required globals and
@@ -134,9 +137,9 @@ func (a *app) connect() error {
 	return nil
 }
 
-// run blocks in the dispatch loop until ctx is cancelled (signal) or
-// a fatal protocol error occurs.
-func (a *app) run(ctx context.Context) error {
+// loop blocks in the dispatch loop until ctx is cancelled (signal)
+// or a fatal protocol error occurs.
+func (a *app) loop(ctx context.Context) error {
 	// Closing the connection is how a blocked Dispatch is woken up
 	// on shutdown; the loop then observes ctx.Err() and exits cleanly.
 	go func() {
@@ -166,6 +169,15 @@ func (a *app) run(ctx context.Context) error {
 func (a *app) close() {
 	for _, out := range a.outputs {
 		a.destroyOutput(out)
+	}
+	_ = a.display.Context().Close()
+}
+
+// fail records the first fatal error and unblocks the dispatch loop
+// by closing the connection.
+func (a *app) fail(err error) {
+	if a.fatal == nil {
+		a.fatal = err
 	}
 	_ = a.display.Context().Close()
 }
@@ -297,35 +309,35 @@ func (a *app) renderOutput(out *output) error {
 		return nil
 	}
 
-	buffer, err := a.createShmBuffer(bufferW, bufferH)
+	buffer, err := shmbuf.New(a.shm, a.format, bufferW, bufferH)
 	if err != nil {
 		return err
 	}
-	renderFill(buffer.data, int(bufferW*4), int(bufferW), int(bufferH), a.image)
+	render.Fill(buffer.Data(), int(bufferW*4), int(bufferW), int(bufferH), a.image)
 
 	if out.scale != 1 {
 		if err := out.surface.SetBufferScale(out.scale); err != nil {
-			buffer.destroy()
+			buffer.Destroy()
 			return fmt.Errorf("set buffer scale: %w", err)
 		}
 	}
-	if err := out.surface.Attach(buffer.wlBuffer, 0, 0); err != nil {
-		buffer.destroy()
+	if err := out.surface.Attach(buffer.WLBuffer(), 0, 0); err != nil {
+		buffer.Destroy()
 		return fmt.Errorf("attach buffer: %w", err)
 	}
 	if err := out.surface.DamageBuffer(0, 0, bufferW, bufferH); err != nil {
-		buffer.destroy()
+		buffer.Destroy()
 		return fmt.Errorf("damage buffer: %w", err)
 	}
 	if err := out.surface.Commit(); err != nil {
-		buffer.destroy()
+		buffer.Destroy()
 		return fmt.Errorf("commit buffer: %w", err)
 	}
 
 	old := out.buffer
 	out.buffer, out.bufferW, out.bufferH = buffer, bufferW, bufferH
 	if old != nil {
-		old.retire()
+		old.Retire()
 	}
 	return nil
 }
@@ -340,7 +352,7 @@ func (a *app) destroyOutput(out *output) {
 	delete(a.outputs, out.globalName)
 
 	if out.buffer != nil {
-		out.buffer.destroy()
+		out.buffer.Destroy()
 		out.buffer = nil
 	}
 	if out.layer != nil {

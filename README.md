@@ -22,7 +22,15 @@ the wallpaper, stop it and start it again with the new image.
 Pure Go, no cgo required:
 
 ```sh
-CGO_ENABLED=0 go build -o walp .
+CGO_ENABLED=0 go build -o walp ./cmd/walp
+```
+
+Or with [go-task](https://taskfile.dev):
+
+```sh
+task build                               # build into out/walp
+task run -- $HOME/Pictures/wall.jpg      # build and run
+task test                                # run tests
 ```
 
 ## Examples

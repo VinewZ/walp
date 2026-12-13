@@ -1,4 +1,6 @@
-package main
+// Package render decodes wallpaper images and paints them into
+// raw pixel buffers. It has no Wayland dependencies.
+package render
 
 import (
 	"fmt"
@@ -10,9 +12,9 @@ import (
 	"os"
 )
 
-// decodeImage reads the image at path and converts it to RGBA, the
-// pixel layout renderFill samples from.
-func decodeImage(path string) (*image.RGBA, error) {
+// DecodeImage reads the image at path and converts it to RGBA, the
+// pixel layout Fill samples from.
+func DecodeImage(path string) (*image.RGBA, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open image: %w", err)
@@ -34,25 +36,12 @@ func decodeImage(path string) (*image.RGBA, error) {
 	return rgba, nil
 }
 
-// fillCropRect returns the centred region of a srcW×srcH source that,
-// scaled to dstW×dstH, covers the destination without distortion
-// ("fill" mode: overflow is cropped, never stretched).
-func fillCropRect(srcW, srcH, dstW, dstH int) image.Rectangle {
-	scale := math.Max(float64(dstW)/float64(srcW), float64(dstH)/float64(srcH))
-
-	cropW := clampInt(int(math.Round(float64(dstW)/scale)), 1, srcW)
-	cropH := clampInt(int(math.Round(float64(dstH)/scale)), 1, srcH)
-
-	x0 := (srcW - cropW) / 2
-	y0 := (srcH - cropH) / 2
-	return image.Rect(x0, y0, x0+cropW, y0+cropH)
-}
-
-// renderFill draws src into dst covering the whole dstW×dstH area,
-// centre-cropping src as needed. dst holds one pixel per 4 bytes in
-// B,G,R,X order (little-endian ARGB8888/XRGB8888) with the given row
-// stride in bytes.
-func renderFill(dst []byte, stride, dstW, dstH int, src *image.RGBA) {
+// Fill draws src into dst covering the whole dstW×dstH area,
+// centre-cropping src as needed ("fill" mode: the image is scaled
+// to cover the destination without distortion, cropping overflow).
+// dst holds one pixel per 4 bytes in B,G,R,X order (little-endian
+// ARGB8888/XRGB8888) with the given row stride in bytes.
+func Fill(dst []byte, stride, dstW, dstH int, src *image.RGBA) {
 	bounds := src.Bounds()
 	crop := fillCropRect(bounds.Dx(), bounds.Dy(), dstW, dstH)
 
@@ -68,6 +57,19 @@ func renderFill(dst []byte, stride, dstW, dstH int, src *image.RGBA) {
 			row[x*4+3] = 0xff
 		}
 	}
+}
+
+// fillCropRect returns the centred region of a srcW×srcH source that,
+// scaled to dstW×dstH, covers the destination without distortion.
+func fillCropRect(srcW, srcH, dstW, dstH int) image.Rectangle {
+	scale := math.Max(float64(dstW)/float64(srcW), float64(dstH)/float64(srcH))
+
+	cropW := clampInt(int(math.Round(float64(dstW)/scale)), 1, srcW)
+	cropH := clampInt(int(math.Round(float64(dstH)/scale)), 1, srcH)
+
+	x0 := (srcW - cropW) / 2
+	y0 := (srcH - cropH) / 2
+	return image.Rect(x0, y0, x0+cropW, y0+cropH)
 }
 
 // bilinearSample interpolates src at the fractional pixel position

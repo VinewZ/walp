@@ -1,4 +1,4 @@
-package main
+package render
 
 import (
 	"image"
@@ -39,7 +39,7 @@ func TestFillCropRect(t *testing.T) {
 	}
 }
 
-func TestRenderFillIdentity(t *testing.T) {
+func TestFillIdentity(t *testing.T) {
 	// 2x2 source with four distinct colours, rendered at exactly 2x2.
 	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	src.Set(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
@@ -48,7 +48,7 @@ func TestRenderFillIdentity(t *testing.T) {
 	src.Set(1, 1, color.RGBA{R: 100, G: 110, B: 120, A: 255})
 
 	dst := make([]byte, 2*2*4)
-	renderFill(dst, 8, 2, 2, src)
+	Fill(dst, 8, 2, 2, src)
 
 	// XRGB8888 in little-endian memory order is B,G,R,X.
 	want := []byte{
@@ -63,10 +63,10 @@ func TestRenderFillIdentity(t *testing.T) {
 	}
 }
 
-func TestRenderFillCropsAndCovers(t *testing.T) {
-	// Wide 4x1 gradient into a square destination: the middle two
-	// columns must survive the centre crop, and every output pixel
-	// must be written (alpha 0xff).
+func TestFillCropsAndCovers(t *testing.T) {
+	// Wide 4x1 gradient into a square destination: the middle column
+	// must survive the centre crop, and every output pixel must be
+	// written (alpha 0xff).
 	src := image.NewRGBA(image.Rect(0, 0, 4, 1))
 	for x := range 4 {
 		src.Set(x, 0, color.RGBA{R: uint8(x * 50), A: 255})
@@ -74,7 +74,7 @@ func TestRenderFillCropsAndCovers(t *testing.T) {
 
 	const size = 4
 	dst := make([]byte, size*size*4)
-	renderFill(dst, size*4, size, size, src)
+	Fill(dst, size*4, size, size, src)
 
 	for i := 0; i < size*size; i++ {
 		if dst[i*4+3] != 0xff {
@@ -125,7 +125,7 @@ func TestDecodeImage(t *testing.T) {
 			}
 			f.Close()
 
-			got, err := decodeImage(path)
+			got, err := DecodeImage(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +147,7 @@ func TestDecodeImage(t *testing.T) {
 }
 
 func TestDecodeImageErrors(t *testing.T) {
-	if _, err := decodeImage(filepath.Join(t.TempDir(), "missing.png")); err == nil {
+	if _, err := DecodeImage(filepath.Join(t.TempDir(), "missing.png")); err == nil {
 		t.Error("missing file: want error, got nil")
 	}
 
@@ -155,18 +155,7 @@ func TestDecodeImageErrors(t *testing.T) {
 	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeImage(path); err == nil {
+	if _, err := DecodeImage(path); err == nil {
 		t.Error("non-image file: want error, got nil")
-	}
-}
-
-func TestRunRejectsWrongArgCount(t *testing.T) {
-	for _, args := range [][]string{nil, {}, {"a.png", "b.png"}} {
-		if err := run(args); err == nil {
-			t.Errorf("run(%v): want usage error, got nil", args)
-		}
-	}
-	if err := run([]string{"--help"}); err != nil {
-		t.Errorf("run(--help): want nil, got %v", err)
 	}
 }

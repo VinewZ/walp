@@ -1,5 +1,5 @@
-// Command walp displays an image as a wallpaper on every Wayland output
-// using the wlr layer-shell protocol.
+// Command walp displays an image as a wallpaper on every Wayland
+// output, using the wlr layer-shell protocol.
 package main
 
 import (
@@ -9,6 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/vinewz/walp/internal/render"
+	"github.com/vinewz/walp/internal/wallpaper"
 )
 
 const usage = "usage: walp <image>"
@@ -31,7 +34,7 @@ func run(args []string) error {
 
 	// Decode before connecting so a bad path fails fast, without
 	// leaving a half-initialised client attached to the compositor.
-	img, err := decodeImage(args[0])
+	img, err := render.DecodeImage(args[0])
 	if err != nil {
 		return err
 	}
@@ -39,11 +42,5 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	app := newApp(img)
-	if err := app.connect(); err != nil {
-		return err
-	}
-	defer app.close()
-
-	return app.run(ctx)
+	return wallpaper.Run(ctx, img)
 }

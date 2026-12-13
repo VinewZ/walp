@@ -1,6 +1,7 @@
 # Built binaries
 /walp
 /out/
+.task/
 
 # Test coverage
 *.coverprofile
